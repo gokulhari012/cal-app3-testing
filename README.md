@@ -94,6 +94,7 @@ python -m pytest -v
 app.py                # create_app() factory, routes, error handlers, logging, main()
 config.py             # load_config(): reads and validates CALCULATOR_* variables
 database.py           # SQLite helpers and versioned schema migrations
+calculator.py         # safe expression evaluator (tokenizer + recursive-descent parser)
 templates/index.html  # single page (placeholder for now)
 static/style.css      # styles
 static/script.js      # client script

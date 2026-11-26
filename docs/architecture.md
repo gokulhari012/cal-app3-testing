@@ -161,6 +161,14 @@ Examples: `4/2`→`2`, `0.1+0.2`→`0.3`, `1/3`→`0.3333333333`, `2/3`→`0.666
 
 `eval`, `exec`, `compile` and `ast.literal_eval` must not appear anywhere in the code base.
 
+**Implementation notes (task #39):**
+- Digits are matched against the explicit set `"0123456789"`. Do not use `str.isdigit()` or `str.isdecimal()`: they accept Unicode digits such as `²` or `٣`, which would break the whitelist.
+- Only the ASCII space `' '` is skipped. Tabs, newlines and other whitespace inside the expression raise INVALID. Leading and trailing whitespace only matters for the emptiness check (`strip()`); the tokenizer runs on the raw string, so `" 2 + 2 "` works.
+- Comments, docstrings and messages in `calculator.py` must not contain the literal text `eval(` or `exec(` (for example "never calls eval()"). The static check in `tests/test_app.py` matches the raw text. Write "Python's built-in evaluator" or "eval/exec" (without a bracket) instead.
+- Test files that check for these strings should build the needle (`"ev" + "al("`) so that a repository-wide grep finds no literal occurrence in new code.
+- The tokens are `(kind, value)` tuples or a tiny `NamedTuple`. The parser is a small private class (`_Parser`) or a set of closures over a token list and an index. Private helpers start with `_`; the public names are `evaluate`, `format_result`, `CalculationError`, `MAX_LENGTH`, `INVALID` and `DIV_ZERO`.
+- `CalculationError` messages are exactly `INVALID` or `DIV_ZERO`, so `str(e)` can be returned to the client as is. Internal exceptions (`InvalidOperation`, `Overflow`, `IndexError` from a missing operand) must never leak out of `evaluate`; they are converted to INVALID. Raise with `from None` so no internal traceback is chained.
+
 ### 5.2 `database.py`
 
 ```python

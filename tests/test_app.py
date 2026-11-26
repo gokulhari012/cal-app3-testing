@@ -191,7 +191,7 @@ def test_main_exits_with_code_2_on_bad_config(monkeypatch, capsys):
 
 # --- static checks / docs ------------------------------------------------
 
-@pytest.mark.parametrize("filename", ["app.py", "config.py", "database.py"])
+@pytest.mark.parametrize("filename", ["app.py", "config.py", "database.py", "calculator.py"])
 def test_no_eval_or_exec(filename):
     with open(os.path.join(PROJECT_ROOT, filename), encoding="utf-8") as handle:
         source = handle.read()
