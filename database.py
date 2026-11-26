@@ -90,12 +90,17 @@ def add_entry(db_path: str, expression: str, result: str) -> dict:
 
 
 def get_history(db_path: str, limit: int = DEFAULT_HISTORY_LIMIT) -> List[dict]:
-    """Return up to ``limit`` history entries, newest first."""
+    """Return up to ``limit`` history entries, newest first (``ORDER BY id DESC``).
+
+    Negative limits are treated as 0 and return an empty list, because SQLite
+    would otherwise read ``LIMIT -1`` as "no limit" (an unbounded read).
+    """
+    limit = max(0, int(limit))
     with closing(_connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT id, expression, result, created_at FROM history"
             " ORDER BY id DESC LIMIT ?",
-            (int(limit),),
+            (limit,),
         ).fetchall()
     return [dict(row) for row in rows]
 
