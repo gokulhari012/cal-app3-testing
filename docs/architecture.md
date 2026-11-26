@@ -1,0 +1,307 @@
+# Student Calculator – Architecture
+
+Source documents: `requirements/brief.md`, `docs/PRD.md`
+
+## 1. Architecture style
+
+The app is a small **monolithic Flask application** with server-rendered HTML for the single page, a small JSON API for calculations and history, and plain JavaScript on the client.
+
+```
+Browser (index.html + style.css + script.js)
+   │  fetch() JSON
+   ▼
+Flask app (app.py)  ── routes, validation, JSON responses
+   ├── calculator.py ── pure, safe expression evaluator (no I/O)
+   └── database.py   ── sqlite3 helpers (no Flask imports)
+          │
+          ▼
+     calculator.db (SQLite file)
+```
+
+Layering rules:
+- `calculator.py` is pure Python with no Flask and no database code. It can be unit-tested on its own.
+- `database.py` uses only `sqlite3`, `datetime` and `contextlib`. Every function takes the database path as its first argument, so it does not depend on Flask.
+- `app.py` is the only module that imports Flask. It wires the other two modules together.
+- There is no ORM, no blueprints, no frontend framework and no build step.
+
+## 2. Technology stack
+
+The brief fixes the stack, so no stack decision needs approval.
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | Python 3.9+ | Required by the brief. Flask 3 supports it. |
+| Web framework | Flask 3.x (`Flask>=3.0,<4.0`) | Required. Small, and has a built-in test client. |
+| Database | SQLite via the stdlib `sqlite3` module | Required. No server and no extra dependency. Data persists in a file. |
+| Arithmetic | stdlib `decimal.Decimal` | Exact decimal arithmetic, so `0.1+0.2` gives `0.3` without float noise. |
+| Frontend | HTML5, CSS3 (Grid/Flexbox, media queries), vanilla ES2017 JS (`fetch`, `async/await`) | Required. No build step. |
+| Tests | pytest (`pytest>=8.0`) | The only test dependency. Works with Flask's test client. |
+
+`requirements.txt`:
+```
+Flask>=3.0,<4.0
+pytest>=8.0
+```
+
+## 3. Project structure
+
+```
+app.py                  # create_app() factory + routes + __main__ runner
+calculator.py           # tokenizer + recursive-descent parser + formatter
+database.py             # init_db, add_entry, get_history, clear_history
+templates/index.html    # single page (calculator + history panel)
+static/style.css        # responsive styles
+static/script.js        # UI state, button/keyboard handling, fetch, history rendering
+tests/test_calculator.py
+tests/test_app.py
+requirements.txt
+README.md
+.gitignore              # calculator.db, __pycache__/, .pytest_cache/, venv/, .venv/
+```
+
+## 4. Database design
+
+There is one table. It is created on startup with `CREATE TABLE IF NOT EXISTS`, so no separate migration step is needed.
+
+```sql
+CREATE TABLE IF NOT EXISTS history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    expression  TEXT NOT NULL,   -- as typed in the UI, e.g. "12×3+4", trimmed
+    result      TEXT NOT NULL,   -- formatted result string, e.g. "40"
+    created_at  TEXT NOT NULL    -- UTC ISO-8601, e.g. "2026-11-26T10:15:00+00:00"
+);
+```
+
+The table has no relationships. Ordering uses `ORDER BY id DESC`, because `id` is monotonic and avoids ties when two entries share the same second. The list is capped with `LIMIT 50`.
+
+Database file location: the default is `os.path.join(os.path.dirname(os.path.abspath(__file__)), "calculator.db")`. This is anchored to the project folder, so the file does not depend on the current working directory. You can override it with `app.config["DATABASE"]` through `create_app({"DATABASE": path})`. Tests use this to point at a `tmp_path` file.
+
+## 5. Backend modules
+
+### 5.1 `calculator.py`
+
+Public API:
+```python
+class CalculationError(ValueError):
+    """Raised with a user-facing message: 'Invalid expression' or 'Cannot divide by zero'."""
+
+MAX_LENGTH = 100
+INVALID = "Invalid expression"
+DIV_ZERO = "Cannot divide by zero"
+
+def evaluate(expression: str) -> str:
+    """Return the formatted result string, or raise CalculationError."""
+```
+
+**Step 1 – Validation:**
+- If the input is not a `str`, raise INVALID.
+- If `len(expression) > 100`, raise INVALID. This is checked on the raw string.
+- If the string is empty after `strip()`, raise INVALID.
+
+**Step 2 – Tokenizer.** It scans character by character with a whitelist:
+- Spaces are skipped.
+- `×` maps to `*` and `÷` maps to `/`. `+ - * / %` become operator tokens.
+- Number: read the maximal run of `[0-9.]`. The run is valid only if it contains at most one `.` and at least one digit. So `.5` and `5.` are valid, while `.` and `1.2.3` raise INVALID. The token value is `Decimal(run)`.
+- Any other character raises INVALID.
+
+**Step 3 – Parser.** It is a recursive descent parser over a token list with an index. Grammar:
+```
+expr    := term   (('+' | '-') term)*         # left-assoc
+term    := unary  (('*' | '/') unary)*         # left-assoc
+unary   := '-' unary | postfix                 # unary minus at start / after an operator
+postfix := NUMBER ['%']                        # '%' → value / 100 (single % per number)
+```
+- After `expr` is parsed, any leftover tokens raise INVALID. Examples: `5 5`, `5%%`, `5)`.
+- A missing operand raises INVALID. Examples: `5+`, `5*/2`, `*5`, `%`.
+- A unary `+` is not supported, so `+5` and `5*+2` raise INVALID. This follows the PRD, which allows only unary minus.
+- Division: if the divisor is `== 0`, raise DIV_ZERO before dividing. This covers `8/0`, `8÷0.0` and `8/0%`.
+- Wrap the whole evaluation in `try/except (decimal.InvalidOperation, decimal.Overflow)` and raise INVALID for those.
+- Use a local `decimal.Context(prec=28)` through `decimal.localcontext()` so the global state is not changed.
+- Recursion depth is bounded: at most about 100 tokens because of the length limit, so a chain like `------5` stays far below Python's limit.
+
+**Step 4 – Formatter (`format_result(d: Decimal) -> str`):**
+1. `d = d.quantize(Decimal("1e-10"), rounding=ROUND_HALF_UP)`. This gives at most 10 decimal places. For very large magnitudes, if `quantize` raises `InvalidOperation`, skip this step.
+2. If `d == 0`, return `"0"`. This avoids `"-0"`.
+3. `s = format(d.normalize(), "f")`. This gives fixed notation without an exponent.
+4. If `s` contains `.`, strip trailing `0` and then a trailing `.`.
+
+Examples: `4/2`→`2`, `0.1+0.2`→`0.3`, `1/3`→`0.3333333333`, `2/3`→`0.6666666667`, `7.5-2.5`→`5`, `50%`→`0.5`, `200*10%`→`20`, `100+10%`→`100.1` (the PRD says % simply divides by 100), `-5+3`→`-2`, `5*-2`→`-10`, `5--2`→`7`, `1e3`→INVALID.
+
+`eval`, `exec`, `compile` and `ast.literal_eval` must not appear anywhere in the code base.
+
+### 5.2 `database.py`
+
+```python
+def init_db(db_path: str) -> None
+def add_entry(db_path: str, expression: str, result: str) -> dict   # returns the saved row as a dict
+def get_history(db_path: str, limit: int = 50) -> list[dict]          # newest first
+def clear_history(db_path: str) -> None
+```
+- Each call opens its own connection with `contextlib.closing(sqlite3.connect(db_path))`, uses `with conn:` to commit, and then closes the connection. Closing matters on Windows, where open handles lock the file and break `tmp_path` cleanup.
+- Set `conn.row_factory = sqlite3.Row` and convert rows with `dict(row)`.
+- All SQL is parameterised (`?`). The `limit` value is also bound as a parameter.
+- `created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")`.
+
+### 5.3 `app.py`
+
+```python
+def create_app(test_config: dict | None = None) -> Flask:
+    app = Flask(__name__)
+    app.config.from_mapping(DATABASE=DEFAULT_DB_PATH, MAX_CONTENT_LENGTH=16 * 1024, JSON_AS_ASCII=False)
+    if test_config: app.config.update(test_config)
+    database.init_db(app.config["DATABASE"])
+    # register routes (inner functions or add_url_rule)
+    return app
+
+if __name__ == "__main__":
+    create_app().run(host="127.0.0.1", port=5000, debug=False)
+```
+
+Notes:
+- Use `from __future__ import annotations` or `Optional[dict]` so the code still runs on Python 3.9.
+- `JSON_AS_ASCII` is ignored by Flask 3. If you want `×` and `÷` to appear unescaped, set `app.json.ensure_ascii = False`. This is cosmetic only, because both forms decode the same way.
+
+## 6. API contracts
+
+All endpoints except `/` return JSON.
+
+| Method | Path | Request | Success | Errors |
+|---|---|---|---|---|
+| GET | `/` | – | 200 HTML (`render_template("index.html")`) | – |
+| POST | `/api/calculate` | `Content-Type: application/json`, `{"expression": "12×3+4"}` | 200 `{"expression": "12×3+4", "result": "40"}`. The entry is saved. | 400 `{"error": "Invalid expression"}` or 400 `{"error": "Cannot divide by zero"}`. Nothing is saved. |
+| GET | `/api/history` | – | 200 `[{"id": 3, "expression": "...", "result": "...", "created_at": "..."}, ...]`, newest first, max 50 | – |
+| DELETE | `/api/history` | – | 200 `{"success": true}` | – |
+
+`/api/calculate` logic:
+1. `data = request.get_json(silent=True)`. If `data` is not a dict, or `data.get("expression")` is not a `str`, return 400 INVALID. This includes a body that is not JSON or has the wrong content type.
+2. `expr = data["expression"].strip()`, then `result = calculator.evaluate(expr)`. On `CalculationError as e`, return `jsonify(error=str(e)), 400`.
+3. Call `database.add_entry(db, expr, result)` and return `jsonify(expression=expr, result=result)`.
+
+The stored and returned `expression` is the trimmed string that the UI sent, including the `×` and `÷` symbols, so history displays exactly what the user saw.
+
+Unknown routes return Flask's default 404. Wrong methods return its default 405. Bodies larger than 16 KB are rejected with 413 by `MAX_CONTENT_LENGTH`.
+
+## 7. UI modules
+
+### 7.1 `templates/index.html`
+- `<meta name="viewport" content="width=device-width, initial-scale=1">`. Link the CSS and script with `url_for('static', ...)`. Load the script with `defer`.
+- Structure:
+```html
+<main class="app">
+  <section class="calculator card" aria-label="Calculator">
+    <div class="display">
+      <div id="expression" class="display-expression" aria-live="polite"></div>
+      <div id="result" class="display-result" aria-live="polite">0</div>
+    </div>
+    <div class="keypad">  <!-- 19 <button type="button"> -->
+      AC(data-action=clear) DEL(data-action=delete) %(data-value=%) ÷(data-value=÷)
+      7 8 9 ×
+      4 5 6 -
+      1 2 3 +
+      0(class=span-2) .(data-value=.) =(data-action=equals)
+    </div>
+  </section>
+  <section class="history card" aria-label="History">
+    <header><h2>History</h2><button type="button" id="clear-history">Clear History</button></header>
+    <p id="history-empty">No calculations yet</p>
+    <ul id="history-list"></ul>
+  </section>
+</main>
+```
+- Every button uses `type="button"`. Digits and operators use `data-value`, and AC/DEL/= use `data-action`. Operator buttons get the class `op`, AC/DEL get `action`, and `=` gets `equals`. These classes drive the colour coding.
+- Use the `-` (ASCII hyphen-minus) character for minus so it matches the tokenizer.
+
+### 7.2 `static/script.js`
+
+State: `expression = ""`, `justEvaluated = false`, `lastResult = null`.
+
+| Input | Behaviour |
+|---|---|
+| digit or `.` | If `justEvaluated` is true, set `expression = ""` first. Append the character. Clear the result line, or show a live hint. |
+| operator `+ - × ÷ %` | If `justEvaluated` is true and `lastResult` is set, set `expression = lastResult`. Append the operator. |
+| `AC` | `expression = ""`. Set the result line to `"0"`. `justEvaluated = false`. |
+| `DEL` | `expression = expression.slice(0, -1)`. `justEvaluated = false`. Clear the error or result line. |
+| `=` | If the expression is empty, do nothing. Otherwise `POST /api/calculate`. On 200, show the result, set `lastResult = result` and `justEvaluated = true`, and prepend the item to the history. On 400, show `error` in the result line with the `.error` class, and keep the expression so the user can correct it. On a network error, show "Network error". |
+
+- Ignore appends that would make the expression longer than 100 characters. The server still enforces the same limit.
+- The client does no syntax validation. The server is the single authority, which keeps the logic in one place.
+- Keyboard: on `keydown`, map `0-9 . + - * / %` (with `*`→`×` and `/`→`÷`), `Enter`/`=`→equals, `Backspace`→DEL, and `Escape`→AC. Call `event.preventDefault()` for handled keys. This stops a focused button from also firing a click on Enter, which would double-submit. Call `button.blur()` after each mouse click for the same reason.
+- History:
+  - `loadHistory()` runs on `DOMContentLoaded` and calls `GET /api/history`.
+  - `renderHistory(items)` builds `<li>` elements with `textContent = `${expression} = ${result}``. It must never use `innerHTML` with server data.
+  - `prependHistory(item)` inserts at the top, removes extra `<li>` elements beyond 50, and toggles the empty message.
+  - Clear History calls `DELETE /api/history`. On success it empties the list and shows "No calculations yet".
+  - Optional: clicking an item sets `expression = ""`, `lastResult = item.result` and `justEvaluated = true`, and shows the result.
+
+### 7.3 `static/style.css`
+- Use CSS custom properties for the palette: neutral number keys, an accent colour for operators, a warm colour for AC/DEL, and a strong colour for `=`. Use rounded cards (`border-radius: 16–20px`), soft shadows, and a system font stack.
+- `.app` layout:
+  - Desktop (`min-width: 768px`): `display: grid; grid-template-columns: minmax(300px, 400px) minmax(280px, 1fr); gap: 24px; max-width: 960px; margin: auto;`.
+  - Mobile (the default, mobile first): a single column. History follows the calculator in DOM order, so it naturally appears below.
+- `.keypad`: `display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;`. `.span-2 { grid-column: span 2; }`. Buttons are at least 56px tall, with `font-size` of 1.25rem or more.
+- Display: right-aligned. Use `overflow-wrap: anywhere` on the expression, result and history items, so long input never causes horizontal scrolling at 360px.
+- History list: `max-height: 420px; overflow-y: auto` on desktop, and a smaller max height on mobile.
+- `box-sizing: border-box` globally. Do not use fixed widths larger than 320px.
+
+## 8. Integrations
+
+None. The app makes no external calls and loads no CDN assets, so it works offline.
+
+## 9. Security boundaries
+
+| Concern | Mitigation |
+|---|---|
+| Code injection | No `eval`/`exec`. A whitelist tokenizer and grammar parser. Length is limited to 100 characters, and recursion is bounded. |
+| SQL injection | Parameterised queries only. |
+| XSS | History and result text are inserted with `textContent`. Jinja autoescaping stays on, and the template has no user data anyway. |
+| CSRF / cross-site writes | There is no auth by design. `POST /api/calculate` requires a JSON content type (`get_json(silent=True)`), and `DELETE` cannot be sent by a plain HTML form. Without CORS headers, other origins cannot make preflighted requests. This is acceptable for a local single-user app. |
+| DoS | `MAX_CONTENT_LENGTH = 16 KB` and the 100-character expression limit. History reads are capped at `LIMIT 50`. |
+| Exposure | Binds to `127.0.0.1`. `debug=False`, so the Werkzeug debugger and its arbitrary code execution are never enabled. |
+| Secrets | None needed. No `SECRET_KEY` is required, because sessions are not used. |
+
+## 10. Deployment architecture (local / staging)
+
+- Local and staging are the same: `python -m venv venv`, activate it, `pip install -r requirements.txt`, then `python app.py`. The app is at http://127.0.0.1:5000/.
+- `calculator.db` is created next to `app.py` on first start and is ignored by git.
+- Tests: `python -m pytest` from the project root. Running it as `-m` puts the root on `sys.path`, so `import app`, `import calculator` and `import database` work without packaging.
+- No production WSGI server is required by the brief. If one were needed later, `create_app()` is compatible with `waitress`/`gunicorn`, but adding one is out of scope.
+
+## 11. Test plan
+
+`tests/test_calculator.py` (pure unit tests, parametrised):
+- Operators: `2+3`→`5`, `9-4`→`5`, `6×7`→`42` and `6*7`→`42`, `8÷2`→`4` and `8/2`→`4`.
+- Precedence and associativity: `2+3*4`→`14`, `10-4-3`→`3`, `100/10/2`→`5`, `2*3+4*5`→`26`.
+- Decimals: `7.5-2.5`→`5`, `.5+.5`→`1`, `5.+1`→`6`, `0.1+0.2`→`0.3`.
+- Percent: `50%`→`0.5`, `200*10%`→`20`, `100+10%`→`100.1`.
+- Unary minus: `-5+3`→`-2`, `5*-2`→`-10`, `5--2`→`7`.
+- Formatting: `4/2`→`2`, `1/3`→`0.3333333333`, `2/3`→`0.6666666667`, `-0*5`→`0`, spaces ignored (` 2 + 2 `→`4`).
+- Errors (`pytest.raises(CalculationError, match=...)`):
+  - DIV_ZERO for `8/0`, `8÷0`, `1/0.0`, `8/0%`.
+  - INVALID for `5/(0)` (brackets are not supported), `""`, `"   "`, `5+`, `5*/2`, `*5`, `1.2.3`, `.`, `abc`, `2^3`, `1e3`, `5%%`, `+5`, a 101-character expression, and a non-string input (`None`, `5`).
+- Static check: read `calculator.py` and `app.py` as text and assert that `eval(` and `exec(` do not appear.
+
+`tests/test_app.py` (Flask test client, fixture `app = create_app({"TESTING": True, "DATABASE": str(tmp_path / "test.db")})`):
+- `GET /` returns 200 and the HTML contains the `history-list` and `clear-history` ids and all 19 button labels.
+- `POST /api/calculate {"expression": "2+3"}` returns 200 with `{"expression": "2+3", "result": "5"}`. Also test `{"expression":"12×3+4"}`→`"40"`.
+- Errors: `8/0` returns 400 "Cannot divide by zero". `5+` returns 400 "Invalid expression". A missing key, `{"expression": 5}`, a non-JSON body and an empty body each return 400 "Invalid expression".
+- History is saved on success only: after one success and two errors, `GET /api/history` has length 1.
+- Ordering: after posting `1+1`, `2+2` and `3+3`, the history results are `["6","4","2"]`, and each item has the keys `id`, `expression`, `result` and `created_at`.
+- `DELETE /api/history` returns `{"success": true}`, and afterwards `GET` returns `[]`.
+- Limit: after 55 inserts, `GET` returns 50 items.
+- Persistence: app A on file X adds `7*6`. Create a new `create_app` instance B on the same file X, and B's history contains `7*6 = 42`.
+- `database.py` unit tests: `init_db` is idempotent when called twice, and `add_entry`, `get_history` and `clear_history` work directly on a tmp path.
+
+Manual UI checklist (README):
+- Every button works, including AC, DEL, `=`, `%` and `.`.
+- After a result, a digit starts a new expression and an operator continues from the result.
+- Errors are shown for `8÷0` and `5+`.
+- History updates live, persists after a reload and after a server restart, and Clear History empties it.
+- Keyboard input works.
+- Layout is side by side at 1280px and stacked with no horizontal scroll at 360px.
+
+## 12. Implementation order
+
+1. `calculator.py` and `tests/test_calculator.py`
+2. `database.py` and `app.py`, with `tests/test_app.py`
+3. `templates/index.html`, `static/style.css` and `static/script.js`
+4. `requirements.txt`, `.gitignore` and `README.md` (install, run, test, manual checklist)
