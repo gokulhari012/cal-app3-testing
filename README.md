@@ -1,0 +1,123 @@
+# Student Calculator
+
+Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and a persistent history is planned. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
+
+> Status: this is the project skeleton. You can run the app and check its health, but the calculator UI and the `/api/*` endpoints come in later tasks.
+
+## Requirements
+
+- Python 3.9 or newer
+- pip
+
+## Setup
+
+From the project folder:
+
+**PowerShell (Windows)**
+
+```powershell
+python -m venv venv
+venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+**bash (macOS/Linux, Git Bash)**
+
+```bash
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Configuration
+
+The app reads its settings from environment variables. All of them are optional, and `.env.example` documents each one. The app does **not** load `.env` files automatically, so you have to set the variables in your shell. Blank values use the default.
+
+| Variable | Default | Description |
+|---|---|---|
+| `CALCULATOR_DB_PATH` | `calculator.db` in the project folder | Path to the SQLite database file. Missing parent folders are created. |
+| `CALCULATOR_HOST` | `127.0.0.1` | Bind address. `0.0.0.0` exposes the app to your whole network. |
+| `CALCULATOR_PORT` | `5000` | TCP port, an integer from 1 to 65535. |
+| `CALCULATOR_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (case-insensitive). |
+
+Debug mode is always off, and no setting can turn it on. No secrets are needed.
+
+**PowerShell**
+
+```powershell
+$env:CALCULATOR_PORT = "5001"
+$env:CALCULATOR_LOG_LEVEL = "DEBUG"
+```
+
+**bash**
+
+```bash
+export CALCULATOR_PORT=5001
+export CALCULATOR_LOG_LEVEL=DEBUG
+```
+
+## Run
+
+```bash
+python app.py
+```
+
+Then open http://127.0.0.1:5000/ (or the host and port you configured). The database file is created on first start. Press `Ctrl+C` to stop the server.
+
+## Health check
+
+```bash
+curl http://127.0.0.1:5000/health
+```
+
+When everything works, you get `200 {"status": "ok", "database": "ok"}`. If the database cannot be reached, you get `503 {"status": "error", "database": "unavailable"}`. In PowerShell you can use `Invoke-RestMethod http://127.0.0.1:5000/health` instead.
+
+## Running tests
+
+With the virtual environment active, run this from the project folder:
+
+```bash
+python -m pytest
+```
+
+Add `-v` to see each test by name:
+
+```bash
+python -m pytest -v
+```
+
+`pytest.ini` limits test discovery to `tests/`. The tests use temporary databases, so your own `calculator.db` is never touched.
+
+## Project structure
+
+```
+app.py                # create_app() factory, routes, error handlers, logging, main()
+config.py             # load_config(): reads and validates CALCULATOR_* variables
+database.py           # SQLite helpers and versioned schema migrations
+templates/index.html  # single page (placeholder for now)
+static/style.css      # styles
+static/script.js      # client script
+tests/                # pytest suite (config, database, app)
+requirements.txt      # Flask, pytest
+pytest.ini            # testpaths = tests
+.env.example          # documents the environment variables
+docs/                 # PRD and architecture
+```
+
+## Database
+
+The data lives in a single SQLite table, `history`. The schema version is stored in `PRAGMA user_version`. Each time the app starts, it applies any pending migrations from `database.MIGRATIONS`. Migrations only add to the schema and never drop or rewrite data. A `calculator.db` created before versioning was added is upgraded in place.
+
+## Logging and troubleshooting
+
+Log lines go to the console in the format `time LEVEL logger: message`. On start-up the app logs the database path and the URL it is listening on. Set `CALCULATOR_LOG_LEVEL=DEBUG` for more detail.
+
+Errors under `/api/*` and `/health` come back as JSON, `{"error": "<reason>"}`. Unexpected errors return a generic `500` message. The full traceback is logged on the server and never sent to the client.
+
+- **Port already in use**: another program is using the port. Stop it, or pick a different port with `CALCULATOR_PORT`.
+- **`Configuration error: ...` and exit code 2**: an environment variable has an invalid value, such as a non-numeric port or an unknown log level. The message names the variable. Fix or unset it.
+- **Exit code 1 with "Could not initialise database"**: the database path cannot be created or opened. Check `CALCULATOR_DB_PATH` and the folder permissions.
+
+## Manual UI checklist
+
+_The calculator UI comes in a later task. This checklist will be filled in then (buttons, keyboard input, history, responsive layout)._

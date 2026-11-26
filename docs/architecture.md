@@ -46,22 +46,54 @@ pytest>=8.0
 ## 3. Project structure
 
 ```
-app.py                  # create_app() factory + routes + __main__ runner
+app.py                  # create_app() factory + routes + error handlers + main() runner
+config.py               # load_config(environ) – reads CALCULATOR_* env vars (stdlib only)
 calculator.py           # tokenizer + recursive-descent parser + formatter
-database.py             # init_db, add_entry, get_history, clear_history
+database.py             # init_db (versioned schema), ping, add_entry, get_history, clear_history
 templates/index.html    # single page (calculator + history panel)
 static/style.css        # responsive styles
 static/script.js        # UI state, button/keyboard handling, fetch, history rendering
+tests/conftest.py       # shared fixtures (tmp DB, app, client)
+tests/test_config.py
+tests/test_database.py
 tests/test_calculator.py
 tests/test_app.py
 requirements.txt
+pytest.ini              # testpaths = tests
+.env.example            # documents CALCULATOR_* variables (no secrets)
 README.md
-.gitignore              # calculator.db, __pycache__/, .pytest_cache/, venv/, .venv/
+.gitignore              # calculator.db, .env, __pycache__/, .pytest_cache/, venv/, .venv/
 ```
+
+### 3.1 Configuration (`config.py`, added by task #38)
+
+`config.py` uses only the standard library and never imports Flask. `load_config(environ=None)` reads
+from `os.environ` by default (tests pass a plain dict) and returns
+`{"DATABASE", "HOST", "PORT", "LOG_LEVEL"}`. Invalid values raise `ConfigError(ValueError)` with a clear message (fail fast at startup).
+
+| Variable | Default | Validation |
+|---|---|---|
+| `CALCULATOR_DB_PATH` | `<project folder>/calculator.db` | non-empty after strip |
+| `CALCULATOR_HOST` | `127.0.0.1` | non-empty after strip |
+| `CALCULATOR_PORT` | `5000` | integer 1–65535 |
+| `CALCULATOR_LOG_LEVEL` | `INFO` | one of DEBUG, INFO, WARNING, ERROR, CRITICAL (case-insensitive) |
+
+Empty or whitespace-only values count as "not set", so the default is used. Precedence: defaults < environment < `create_app(test_config)`.
+Debug mode cannot be enabled through configuration. `.env.example` is documentation only: the app does not auto-load `.env`, because that would need `python-dotenv`. The README shows how to set the variables in PowerShell and bash.
+
+### 3.2 Logging and error handling (added by task #38)
+
+- `app.configure_logging(level)` is called from `main()` only. It is idempotent: it adds one `StreamHandler` to the root logger only if the root logger has none, using the format `%(asctime)s %(levelname)s %(name)s: %(message)s`, and then sets the level. `create_app` sets `app.logger` to the configured level and logs `INFO` lines when the database is initialised.
+- `database.py` uses `logging.getLogger(__name__)`.
+- `@app.errorhandler(HTTPException)`: for paths starting with `/api/` or equal to `/health`, return `{"error": e.name}` with `e.code` (for example 404 `"Not Found"`, 405 `"Method Not Allowed"`, 413 `"Request Entity Too Large"`). For other paths, return `e` unchanged, which gives Flask's default HTML page.
+- `@app.errorhandler(Exception)`: call `app.logger.exception(...)`. For API or health paths, return 500 `{"error": "Internal server error"}`. For other paths, return the plain text `"Internal server error"` with status 500. Tracebacks are never sent to the client.
+- `GET /health` returns 200 `{"status": "ok", "database": "ok"}` after `database.ping(db)` succeeds. On `sqlite3.Error` it logs the error and returns 503 `{"status": "error", "database": "unavailable"}`.
 
 ## 4. Database design
 
 There is one table. It is created on startup with `CREATE TABLE IF NOT EXISTS`, so no separate migration step is needed.
+
+Schema versioning (the "initial migration", task #38): `database.py` defines `MIGRATIONS = [(1, "<CREATE TABLE history ...>")]` and `SCHEMA_VERSION = 1`. `init_db` reads `PRAGMA user_version`. It then applies every migration whose version is greater than the current one, in order, inside `with conn:`. After each migration it runs `PRAGMA user_version = <n>`. The value `n` is an internal integer constant, never user input. The pragma cannot take a `?` parameter. An existing `calculator.db` created without a version is still at version 0, so `CREATE TABLE IF NOT EXISTS` upgrades it safely. Future schema changes append a new entry, which keeps migrations additive and backwards compatible. `init_db` creates the parent directory of `db_path` if it is missing. `:memory:` is not supported, because each call opens a new connection.
 
 ```sql
 CREATE TABLE IF NOT EXISTS history (
@@ -168,6 +200,7 @@ All endpoints except `/` return JSON.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/` | – | 200 HTML (`render_template("index.html")`) | – |
+| GET | `/health` | – | 200 `{"status": "ok", "database": "ok"}` | 503 `{"status": "error", "database": "unavailable"}` |
 | POST | `/api/calculate` | `Content-Type: application/json`, `{"expression": "12×3+4"}` | 200 `{"expression": "12×3+4", "result": "40"}`. The entry is saved. | 400 `{"error": "Invalid expression"}` or 400 `{"error": "Cannot divide by zero"}`. Nothing is saved. |
 | GET | `/api/history` | – | 200 `[{"id": 3, "expression": "...", "result": "...", "created_at": "..."}, ...]`, newest first, max 50 | – |
 | DELETE | `/api/history` | – | 200 `{"success": true}` | – |
@@ -179,7 +212,7 @@ All endpoints except `/` return JSON.
 
 The stored and returned `expression` is the trimmed string that the UI sent, including the `×` and `÷` symbols, so history displays exactly what the user saw.
 
-Unknown routes return Flask's default 404. Wrong methods return its default 405. Bodies larger than 16 KB are rejected with 413 by `MAX_CONTENT_LENGTH`.
+Unknown routes return 404, wrong methods return 405, and bodies larger than 16 KB are rejected with 413 by `MAX_CONTENT_LENGTH`. Under `/api/` and `/health` these errors are JSON `{"error": "<HTTP reason>"}`. Elsewhere they are Flask's default HTML pages (see §3.2).
 
 ## 7. UI modules
 

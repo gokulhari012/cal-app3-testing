@@ -1,0 +1,15 @@
+# Local SQLite database
+calculator.db
+*.db-journal
+
+# Local environment (never commit)
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
