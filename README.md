@@ -2,7 +2,15 @@
 
 Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and a persistent history is planned. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
 
-> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator page markup and responsive styles are in place (display, 19 keys, history panel). The buttons do nothing yet; the client-side behaviour comes in the next task.
+> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator page works with the mouse, touch and keyboard: digits, `.`, operators, `AC`, `DEL` and `=` (which posts to `/api/calculate` and shows the result or the error). The history panel does not show live entries yet.
+
+### Using the calculator
+
+- Click the keys or type them. `*` is entered as `×` and `/` as `÷`. `Enter` or `=` calculates, `Backspace` deletes the last character and `Escape` clears everything.
+- After a result, a digit starts a new expression and an operator continues from the result (for example `2+3=` then `×2=` gives `10`).
+- Errors such as "Cannot divide by zero" or "Invalid expression" appear in red on the result line, and the expression is kept so you can fix it. If the server cannot be reached, you see "Network error".
+- An expression can be at most 100 characters long. Extra keys are ignored.
+- Keys pressed together with Ctrl, Alt or Cmd are left to the browser.
 
 ## Requirements
 
@@ -115,7 +123,7 @@ database.py           # SQLite helpers and versioned schema migrations
 calculator.py         # safe expression evaluator (tokenizer + recursive-descent parser)
 templates/index.html  # single page: calculator (display + 19-key keypad) and history panel
 static/style.css      # responsive styles (side by side at 768px+, stacked below)
-static/script.js      # client script
+static/script.js      # client script: keypad, keyboard input, = request to /api/calculate
 tests/                # pytest suite (config, database, app, UI markup, browser layout)
 requirements.txt      # Flask, pytest
 pytest.ini            # testpaths = tests
@@ -149,4 +157,15 @@ Open the page and use your browser's dev tools (responsive / device mode) to che
 - [ ] Pressing `Tab` moves through the keys and the Clear History button, and each one shows a clear focus outline.
 - [ ] The history panel shows "No calculations yet".
 
-_Button behaviour, keyboard input and live history come in the next task, and checks for them will be added here then._
+Then check the buttons and the keyboard:
+
+- [ ] Clicking `1 2 × 3 + 4` shows `12×3+4` on the top line. `=` shows `40` below it.
+- [ ] After a result, pressing `7` starts a new expression. Pressing `×` instead continues from the result.
+- [ ] `AC` clears the display back to `0`. `DEL` removes the last character.
+- [ ] `8÷0=` shows "Cannot divide by zero" in red and keeps `8÷0`. `5+=` shows "Invalid expression".
+- [ ] `=` on an empty display does nothing, and pressing `=` again right after a result sends no second request.
+- [ ] Typing `12*3+4` and pressing `Enter` gives `40`. `Backspace` deletes and `Escape` clears.
+- [ ] With the Clear History button focused (via `Tab`), `Enter` activates that button instead of calculating.
+- [ ] The browser console shows no errors while you use the keypad normally.
+
+_Live history entries come in a later task, and checks for them will be added here then._

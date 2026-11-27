@@ -350,6 +350,76 @@ State: `expression = ""`, `justEvaluated = false`, `lastResult = null`.
   - Clear History calls `DELETE /api/history`. On success it empties the list and shows "No calculations yet".
   - Optional: clicking an item sets `expression = ""`, `lastResult = item.result` and `justEvaluated = true`, and shows the result.
 
+#### 7.2.1 Task #43 decisions (calculator button logic)
+
+These decisions refine the table above and take precedence where they differ. Task #43 covers the **keypad, display and keyboard only**. Loading, rendering and clearing the history panel belong to the history-panel task (REQ-005). Task #43 must not touch `#history-list`, `#history-empty` or `#clear-history`. Existing browser tests assert that `#history-empty` stays visible.
+
+**Files.** Only `static/script.js` changes. `templates/index.html` and `static/style.css` already provide every hook (`#expression`, `#result`, `.keypad`, `data-value`, `data-action`, `.display-result.error`, `[hidden]`), so they stay as they are.
+
+**Structure.** `'use strict'`, with everything inside one IIFE (or an `init()` function), so nothing is added to `window`. The script is loaded with `defer`, so the DOM is ready when it runs. Look up `#expression`, `#result` and `.keypad` once. If any of them is missing, return without throwing (the layout tests fail on any console error).
+
+```text
+const MAX_LENGTH = 100;            // same limit as calculator.MAX_LENGTH
+const DIGITS = "0123456789.";      // '.' behaves like a digit
+const OPERATORS = "+-×÷%";         // '%' behaves like an operator
+state: expression = "", justEvaluated = false, lastResult = null,
+       editSeq = 0 (bumped by every edit), inFlightSeq = 0
+helpers: render(), showIdle(), showResult(text), showError(text),
+         append(ch), inputDigit(ch), inputOperator(op), clearAll(), deleteLast(),
+         async calculate(), handleKey(event), handleClick(event)
+```
+
+**Display rules.** `#expression.textContent = expression`. The result line is always set through `textContent` (never `innerHTML`). `showError` adds the `error` class and every other display call removes it.
+- *Idle* (on load, after AC, and after an edit that leaves the expression empty): the result line shows `0`.
+- *Editing* (after any digit, operator or DEL that leaves text): the result line is empty (`""`). `min-height` keeps the layout from jumping.
+
+**Inputs.**
+
+| Input | Behaviour |
+|---|---|
+| digit / `.` | If `justEvaluated`, start fresh: `expression = ""`. Then append. Example: `40` then `5` gives `5`. |
+| operator `+ - × ÷ %` | If `justEvaluated` and `lastResult !== null`, set `expression = lastResult` first. Then append. Example: `40` then `+` gives `40+`. Without a previous result, it just appends, so `-5` (unary minus) works. |
+| append (shared) | If `(expression + ch).length > MAX_LENGTH`, ignore the input (nothing changes). Otherwise append, set `justEvaluated = false`, bump `editSeq`, render, and show *editing*/*idle*. `×` (U+00D7) and `÷` (U+00F7) are single UTF-16 code units, so JS `.length` matches Python `len`. |
+| `AC` | `expression = ""`, `justEvaluated = false`, `lastResult = null`, bump `editSeq`, *idle*. |
+| `DEL` | `expression = expression.slice(0, -1)`, `justEvaluated = false`, bump `editSeq`, clear any error, then *editing* or *idle*. After a result, DEL edits the expression that was just evaluated. |
+| `=` | (1) If `expression.trim() === ""`, do nothing. (2) If `justEvaluated`, do nothing. Re-posting would save a duplicate history row. (3) If a request for the unchanged expression is already in flight (`inFlightSeq === editSeq` and not 0), do nothing. This prevents double submits. (4) Otherwise call `calculate()`. |
+
+There is no client-side syntax validation. The server is the only authority (`5+` → "Invalid expression", `8÷0` → "Cannot divide by zero").
+
+**`calculate()`.**
+```text
+const seq = editSeq; inFlightSeq = seq;
+try {
+  res  = await fetch("/api/calculate", {method: "POST",
+           headers: {"Content-Type": "application/json", "Accept": "application/json"},
+           body: JSON.stringify({expression})});
+  data = await res.json().catch(() => null);
+  if (res.ok && data && typeof data.result === "string") {
+      document.dispatchEvent(new CustomEvent("calculator:calculated",
+          {detail: {expression: data.expression, result: data.result}}));   // always: the row was saved
+      if (seq !== editSeq) return;                                          // user edited meanwhile: stale
+      expression = data.expression (fallback: sent expression); lastResult = data.result;
+      justEvaluated = true; render(); showResult(data.result);
+  } else if (seq === editSeq) {
+      showError(data && typeof data.error === "string" ? data.error : "Something went wrong");
+      // keep expression so the user can correct it; justEvaluated stays false
+  }
+} catch { if (seq === editSeq) showError("Network error"); }
+finally { if (inFlightSeq === seq) inFlightSeq = 0; }
+```
+- Errors from the server (400 messages and the generic 500 `{"error": "Internal server error"}`) are shown exactly as received, through `textContent`.
+- **History hook:** the `calculator:calculated` CustomEvent on `document` is the only contract with the history-panel task. That task listens for it and prepends `expression = result`. Task #43 dispatches the event but does not render history. The event is dispatched even for stale responses, because the server has already saved the row.
+
+**Mouse/touch.** Use one delegated `click` listener on `.keypad`: `const btn = event.target.closest("button"); if (!btn || !keypad.contains(btn)) return;`. Then route on `btn.dataset.action` (`clear`, `delete`, `equals`) or `btn.dataset.value`. Call `btn.blur()` only when `event.detail > 0` (a real pointer click). That way a later physical Enter cannot re-click the button, while keyboard users who activate a key with Space/Enter keep their focus.
+
+**Keyboard (optional, implemented).** Use one `keydown` listener on `document`:
+- Ignore the event if `event.ctrlKey || event.metaKey || event.altKey` (keeps browser shortcuts such as Ctrl+R and Ctrl+C), if `event.isComposing` is true, or if the target is an `input`, `textarea`, `select` or `[contenteditable]`.
+- Map `0`–`9` and `.` to digits. Map `+`, `-` and `%` to themselves, `*` and `×` to `×`, and `/` and `÷` to `÷`. Map `Enter` and `=` to equals, `Backspace` to DEL, and `Escape` to AC. Call `event.preventDefault()` for every handled key. This stops Firefox's `/` quick-find, Backspace navigation, and a focused keypad button also firing a click on Enter.
+- **Accessibility exception:** if the key is `Enter` (or `Escape`) and the focused element is a `button`, `a` or form control **outside** `.keypad` (for example `#clear-history`), do not handle it. Let the browser's default action run. Space is never handled, so it keeps activating the focused button.
+- Ignore `event.repeat` for `Enter`/`=` only. Held digits and Backspace may repeat.
+
+**Forbidden constructs.** Do not use `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`. The repository-wide static checks (`tests/test_calculator_edge_cases.py` and `tests/acceptance/test_task_39_calculator.py`) also scan `.js` files for the text `eval(` / `exec(` after a non-word character. **`RegExp.prototype.exec(` would therefore fail the check, so use `String.prototype.match`, `test` or `includes` instead**. Comments must not contain those texts either. Python browser tests may use `page.evaluate(`, because that text does not match.
+
 ### 7.3 `static/style.css`
 _Original sketch. §7.1.2 (task #42) takes precedence where they differ. For example, the desktop history track is `minmax(0, 1fr)`, not `minmax(280px, 1fr)`._
 - Use CSS custom properties for the palette: neutral number keys, an accent colour for operators, a warm colour for AC/DEL, and a strong colour for `=`. Use rounded cards (`border-radius: 16–20px`), soft shadows, and a system font stack.
