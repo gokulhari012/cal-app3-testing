@@ -297,6 +297,37 @@ Unknown routes return 404, wrong methods return 405, and bodies larger than 16 K
 - Every button uses `type="button"`. Digits and operators use `data-value`, and AC/DEL/= use `data-action`. Operator buttons get the class `op`, AC/DEL get `action`, and `=` gets `equals`. These classes drive the colour coding.
 - Use the `-` (ASCII hyphen-minus) character for minus so it matches the tokenizer.
 
+#### 7.1.1 Task #42 decisions (markup + responsive styles)
+
+These decisions refine the sketch above. Where they differ from it, they take precedence.
+
+- **Keep the names the existing browser tests use.** `tests/test_e2e_skeleton.py` and `tests/acceptance/test_task_38_browser.py` expect a visible heading **and** a visible `region` whose accessible name is "Student Calculator", plus the page title "Student Calculator". `tests/test_app.py` expects `class="app"` in the HTML. So the calculator section is `<section class="calculator card" aria-labelledby="app-title">` with `<h1 id="app-title" class="app-title">Student Calculator</h1>` as its first child. Do **not** use `aria-label="Calculator"`: Playwright's substring name match would not find "Student Calculator" in it. The history section is `<section class="history card" aria-labelledby="history-title">` with `<h2 id="history-title">History</h2>`. No other heading or region may contain the text "Student Calculator", because Playwright's strict mode fails when more than one element matches.
+- **Stable hooks for the script task.** `#expression`, `#result` (initial text `0`), `#history-list` (an empty `<ul>`), `#history-empty` ("No calculations yet", visible by default because there is no history JS yet) and `#clear-history`. The keypad is `<div class="keypad" role="group" aria-label="Keypad">`.
+- **Buttons.** There are exactly 19 `<button type="button" class="key ...">` elements inside `.keypad`, in this order, with these attributes:
+
+  | Row | Buttons (visible text → attribute) |
+  |---|---|
+  | 1 | `AC`→`data-action="clear"` (`key action`), `DEL`→`data-action="delete"` (`key action`), `%`→`data-value="%"` (`key op`), `÷`→`data-value="÷"` (`key op`) |
+  | 2 | `7` `8` `9` (`key digit`, `data-value` = digit), `×`→`data-value="×"` (`key op`) |
+  | 3 | `4` `5` `6`, `-`→`data-value="-"` (`key op`, ASCII hyphen-minus for both text and value) |
+  | 4 | `1` `2` `3`, `+`→`data-value="+"` (`key op`) |
+  | 5 | `0` (`key digit span-2`), `.`→`data-value="."` (`key digit`), `=`→`data-action="equals"` (`key equals`) |
+
+  Each button has exactly one of `data-value` or `data-action`. The accessible name is the visible text: do **not** add `aria-label` to keys, because later tests may use `get_by_role("button", name="÷")`. A `title` tooltip is fine, for example `title="All clear"` or `title="Delete last character"`. The Clear History button is outside `.keypad` and is not one of the 19.
+- `templates/index.html` stays static. It has no Jinja variables except `url_for`, and no inline `<script>` or `style=""` attributes, so a future CSP stays simple.
+
+#### 7.1.2 `static/style.css` (task #42)
+
+- **Mobile first.** `.app { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 12px; max-width: 960px; margin: 0 auto; }`. Use `minmax(0, 1fr)` rather than `1fr`, so a long unbreakable string can never widen the track.
+- **Desktop.** `@media (min-width: 768px) { .app { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 24px; padding: 32px 24px; align-items: start; } }`. The breakpoint must be exactly `768px` with `min-width`, so 768px is side by side and 767px is stacked. DOM order (calculator, then history) puts the calculator on the left and the history below it on mobile. Do not use `order`, `float` or absolute positioning.
+- **Never hide overflow to "fix" scrolling.** Do not use `overflow-x: hidden` on `html`, `body` or `.app`. The 360px check must pass for real. Use `overflow-wrap: anywhere` and `min-width: 0` on `.display-expression`, `.display-result`, `.history-list li` and the grid children. Do not use fixed `width` or `min-width` values above 320px, except the desktop `minmax(300px, 400px)` track. At 768px the fixed part is 300 (minimum track) + 24 (gap) + 48 (padding) = 372px, which leaves about 396px for the history column, so it fits.
+- **Palette as custom properties** on `:root`: `--bg`, `--card`, `--text`, `--muted`, `--key-bg`, `--key-text`, `--op-bg`/`--op-text` (cool accent, for example indigo), `--action-bg`/`--action-text` (warm, for example coral or orange), `--equals-bg`/`--equals-text` (strong solid accent with white text), `--danger` (error text), `--radius: 18px`, `--shadow`. Every text and background pair must reach a contrast ratio of at least 4.5:1 (WCAG AA).
+- **Keypad.** `display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;`. Keys have `min-height: 56px`, `font-size: 1.25rem` or more, a rounded `border-radius: 14px`, `border: 0` and `cursor: pointer`. `.span-2 { grid-column: span 2; }`. Hover styles go inside `@media (hover: hover)`. An `:active` press effect is fine. Add a clear `:focus-visible` outline (3px, offset 2px). Put any transition inside `@media (prefers-reduced-motion: no-preference)`.
+- **Display.** Right-aligned, with a tinted panel. `.display-expression` uses muted text at about 1.1rem and `min-height: 1.5em`. `.display-result` is about 2–2.25rem, bold, with `min-height: 1.3em` so the layout does not jump. Add `.display-result.error { color: var(--danger); font-size: 1.25rem; }` for the script task.
+- **History.** The header is a flex row (`justify-content: space-between; align-items: center; gap; flex-wrap: wrap`). `.clear-history` uses the warm or danger style. `.history-list` has `list-style: none; padding: 0; margin: 0; overflow-y: auto; max-height: 240px` on mobile and `max-height: 420px` at 768px and wider. Its `li` items have padding, a bottom border, are right-aligned or use `space-between`, and use `overflow-wrap: anywhere`. Add a `cursor: pointer` hover style for the optional click-to-reuse feature. `.history-empty` uses muted, centred text.
+- Add `[hidden] { display: none !important; }`, so the script task can toggle `#history-empty` and the list with the `hidden` attribute even though author `display` rules exist.
+- Keep the existing global `box-sizing: border-box` reset and the system font stack. `.card` keeps its rounded white style. `h1` is about 1.25–1.5rem, so the title does not dominate the calculator card.
+
 ### 7.2 `static/script.js`
 
 State: `expression = ""`, `justEvaluated = false`, `lastResult = null`.
@@ -320,6 +351,7 @@ State: `expression = ""`, `justEvaluated = false`, `lastResult = null`.
   - Optional: clicking an item sets `expression = ""`, `lastResult = item.result` and `justEvaluated = true`, and shows the result.
 
 ### 7.3 `static/style.css`
+_Original sketch. §7.1.2 (task #42) takes precedence where they differ. For example, the desktop history track is `minmax(0, 1fr)`, not `minmax(280px, 1fr)`._
 - Use CSS custom properties for the palette: neutral number keys, an accent colour for operators, a warm colour for AC/DEL, and a strong colour for `=`. Use rounded cards (`border-radius: 16–20px`), soft shadows, and a system font stack.
 - `.app` layout:
   - Desktop (`min-width: 768px`): `display: grid; grid-template-columns: minmax(300px, 400px) minmax(280px, 1fr); gap: 24px; max-width: 960px; margin: auto;`.

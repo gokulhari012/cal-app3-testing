@@ -9,9 +9,45 @@
 </head>
 <body>
   <main class="app">
-    <section class="card" aria-label="Student Calculator">
-      <h1>Student Calculator</h1>
-      <p>The calculator interface is coming soon.</p>
+    <section class="calculator card" aria-labelledby="app-title">
+      <h1 id="app-title" class="app-title">Student Calculator</h1>
+      <div class="display">
+        <div id="expression" class="display-expression" aria-live="polite"></div>
+        <div id="result" class="display-result" aria-live="polite">0</div>
+      </div>
+      <div class="keypad" role="group" aria-label="Keypad">
+        <button type="button" class="key action" data-action="clear" title="All clear">AC</button>
+        <button type="button" class="key action" data-action="delete" title="Delete last character">DEL</button>
+        <button type="button" class="key op" data-value="%" title="Percent">%</button>
+        <button type="button" class="key op" data-value="÷" title="Divide">÷</button>
+
+        <button type="button" class="key digit" data-value="7">7</button>
+        <button type="button" class="key digit" data-value="8">8</button>
+        <button type="button" class="key digit" data-value="9">9</button>
+        <button type="button" class="key op" data-value="×" title="Multiply">×</button>
+
+        <button type="button" class="key digit" data-value="4">4</button>
+        <button type="button" class="key digit" data-value="5">5</button>
+        <button type="button" class="key digit" data-value="6">6</button>
+        <button type="button" class="key op" data-value="-" title="Subtract">-</button>
+
+        <button type="button" class="key digit" data-value="1">1</button>
+        <button type="button" class="key digit" data-value="2">2</button>
+        <button type="button" class="key digit" data-value="3">3</button>
+        <button type="button" class="key op" data-value="+" title="Add">+</button>
+
+        <button type="button" class="key digit span-2" data-value="0">0</button>
+        <button type="button" class="key digit" data-value=".">.</button>
+        <button type="button" class="key equals" data-action="equals" title="Calculate">=</button>
+      </div>
+    </section>
+    <section class="history card" aria-labelledby="history-title">
+      <header class="history-header">
+        <h2 id="history-title">History</h2>
+        <button type="button" id="clear-history" class="clear-history">Clear History</button>
+      </header>
+      <p id="history-empty" class="history-empty">No calculations yet</p>
+      <ul id="history-list" class="history-list"></ul>
     </section>
   </main>
 </body>

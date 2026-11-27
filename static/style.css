@@ -1,26 +1,261 @@
-/* Student Calculator - placeholder styles (full UI added in a later task). */
+/* Student Calculator - responsive styles (mobile first, side by side at 768px+). */
+
+:root {
+  --bg: #f3f4f8;
+  --card: #ffffff;
+  --text: #1f2333;
+  --muted: #565b72;
+  --display-bg: #f1f3fa;
+  --key-bg: #eef0f6;
+  --key-text: #1f2333;
+  --key-hover: #e2e5ef;
+  --op-bg: #e0e7ff;
+  --op-text: #3730a3;
+  --op-hover: #c7d2fe;
+  --action-bg: #ffe4dc;
+  --action-text: #9a3412;
+  --action-hover: #fed0c2;
+  --equals-bg: #4338ca;
+  --equals-text: #ffffff;
+  --equals-hover: #3730a3;
+  --danger: #b42318;
+  --focus: #2563eb;
+  --border: #e4e6ee;
+  --radius: 18px;
+  --shadow: 0 6px 24px rgba(31, 35, 51, 0.08);
+}
+
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  background: #f3f4f8;
-  color: #1f2333;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.4;
 }
 
+/* ---- Layout ---- */
+
 .app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
   max-width: 960px;
   margin: 0 auto;
-  padding: 24px 16px;
+  padding: 16px 12px;
+}
+
+.app > * {
+  min-width: 0;
 }
 
 .card {
-  background: #ffffff;
-  border-radius: 18px;
-  box-shadow: 0 6px 24px rgba(31, 35, 51, 0.08);
-  padding: 24px;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 20px;
+}
+
+.app-title {
+  margin: 0 0 16px;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+/* ---- Display ---- */
+
+.display {
+  background: var(--display-bg);
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  text-align: right;
+}
+
+.display-expression,
+.display-result {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.display-expression {
+  color: var(--muted);
+  font-size: 1.1rem;
+  min-height: 1.5em;
+}
+
+.display-result {
+  font-size: 2.1rem;
+  font-weight: 700;
+  min-height: 1.3em;
+  line-height: 1.3;
+}
+
+.display-result.error {
+  color: var(--danger);
+  font-size: 1.25rem;
+}
+
+/* ---- Keypad ---- */
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.key {
+  min-width: 0;
+  min-height: 56px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--key-bg);
+  color: var(--key-text);
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.key.op {
+  background: var(--op-bg);
+  color: var(--op-text);
+}
+
+.key.action {
+  background: var(--action-bg);
+  color: var(--action-text);
+}
+
+.key.equals {
+  background: var(--equals-bg);
+  color: var(--equals-text);
+}
+
+.span-2 {
+  grid-column: span 2;
+}
+
+.key:active {
+  transform: scale(0.97);
+}
+
+button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---- History ---- */
+
+.history-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.history-header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.clear-history {
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 14px;
+  background: var(--action-bg);
+  color: var(--action-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-empty {
+  margin: 16px 0;
+  color: var(--muted);
+  text-align: center;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.history-list li {
+  min-width: 0;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.history-list li:last-child {
+  border-bottom: 0;
+}
+
+/* ---- Interaction ---- */
+
+@media (hover: hover) {
+  .key:hover {
+    background: var(--key-hover);
+  }
+
+  .key.op:hover {
+    background: var(--op-hover);
+  }
+
+  .key.action:hover,
+  .clear-history:hover {
+    background: var(--action-hover);
+  }
+
+  .key.equals:hover {
+    background: var(--equals-hover);
+  }
+
+  .history-list li:hover {
+    background: var(--display-bg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .key,
+  .clear-history,
+  .history-list li {
+    transition: background-color 0.15s ease, transform 0.08s ease;
+  }
+}
+
+/* ---- Desktop: calculator left, history right ---- */
+
+@media (min-width: 768px) {
+  .app {
+    grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+    gap: 24px;
+    padding: 32px 24px;
+    align-items: start;
+  }
+
+  .card {
+    padding: 24px;
+  }
+
+  .history-list {
+    max-height: 420px;
+  }
 }

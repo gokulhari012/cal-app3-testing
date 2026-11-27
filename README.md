@@ -2,7 +2,7 @@
 
 Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and a persistent history is planned. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
 
-> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator UI comes in a later task.
+> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator page markup and responsive styles are in place (display, 19 keys, history panel). The buttons do nothing yet; the client-side behaviour comes in the next task.
 
 ## Requirements
 
@@ -113,10 +113,10 @@ app.py                # create_app() factory, routes, error handlers, logging, m
 config.py             # load_config(): reads and validates CALCULATOR_* variables
 database.py           # SQLite helpers and versioned schema migrations
 calculator.py         # safe expression evaluator (tokenizer + recursive-descent parser)
-templates/index.html  # single page (placeholder for now)
-static/style.css      # styles
+templates/index.html  # single page: calculator (display + 19-key keypad) and history panel
+static/style.css      # responsive styles (side by side at 768px+, stacked below)
 static/script.js      # client script
-tests/                # pytest suite (config, database, app)
+tests/                # pytest suite (config, database, app, UI markup, browser layout)
 requirements.txt      # Flask, pytest
 pytest.ini            # testpaths = tests
 .env.example          # documents the environment variables
@@ -139,4 +139,14 @@ Errors under `/api/*` and `/health` come back as JSON, `{"error": "<reason>"}`. 
 
 ## Manual UI checklist
 
-_The calculator UI comes in a later task. This checklist will be filled in then (buttons, keyboard input, history, responsive layout)._
+Open the page and use your browser's dev tools (responsive / device mode) to check the layout:
+
+- [ ] At 1280px wide, the calculator is on the left and the history panel is on the right, with their tops aligned.
+- [ ] At exactly 768px wide, they are still side by side.
+- [ ] At 767px wide, the history panel is below the calculator.
+- [ ] At 360px wide, the history is below the calculator, all 19 keys are visible, and the page does not scroll sideways.
+- [ ] The keys are colour-coded: plain number keys, indigo operators (`÷ × - + %`), orange `AC`/`DEL` and a solid indigo `=`. `0` is twice as wide.
+- [ ] Pressing `Tab` moves through the keys and the Clear History button, and each one shows a clear focus outline.
+- [ ] The history panel shows "No calculations yet".
+
+_Button behaviour, keyboard input and live history come in the next task, and checks for them will be added here then._
