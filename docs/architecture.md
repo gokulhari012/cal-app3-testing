@@ -420,6 +420,68 @@ finally { if (inFlightSeq === seq) inFlightSeq = 0; }
 
 **Forbidden constructs.** Do not use `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`. The repository-wide static checks (`tests/test_calculator_edge_cases.py` and `tests/acceptance/test_task_39_calculator.py`) also scan `.js` files for the text `eval(` / `exec(` after a non-word character. **`RegExp.prototype.exec(` would therefore fail the check, so use `String.prototype.match`, `test` or `includes` instead**. Comments must not contain those texts either. Python browser tests may use `page.evaluate(`, because that text does not match.
 
+#### 7.2.2 Task #44 decisions (history panel and Clear History, REQ-005)
+
+These decisions refine the "History" bullets in §7.2 and take precedence where they differ. From this task on, `#history-empty` is visible **only when the list is empty**. The note in §7.2.1 that "browser tests assert that `#history-empty` stays visible" no longer applies.
+
+**Files.** `static/script.js` is the only production file that changes. `templates/index.html` and `static/style.css` already provide every hook (`#history-list`, `#history-empty`, `#clear-history`, `.history-list li`, `[hidden] { display: none !important; }`). The backend is unchanged: `GET /api/history` returns at most 50 rows newest first, and `DELETE /api/history` returns `{"success": true}`.
+
+**Structure.** Add a **second, independent IIFE** after the calculator IIFE in the same file. Do not merge it into the calculator IIFE and do not change the calculator code. The only contract between the two is the `calculator:calculated` event (§7.2.1). Look up `#history-list`, `#history-empty` and `#clear-history` once. If the list or the empty message is missing, return without throwing. If only the button is missing, still load and render.
+
+```text
+const HISTORY_LIMIT = 50;          // same as database.get_history(limit=50)
+state: version = 0                 // bumped by every local change (prepend, clear)
+       loading = false, reloadWanted = false, clearing = false
+helpers: isEntry(item), createItem(item), updateEmptyState(),
+         renderHistory(items), prependHistory(item), loadHistory(), clearHistory()
+```
+
+- `isEntry(item)`: `item` is a non-null object, and `item.expression` and `item.result` are both strings. Other entries are skipped silently.
+- `createItem(item)`: `li = document.createElement('li')`, `li.className = 'history-item'`, `li.textContent = item.expression + ' = ' + item.result`. **Only `textContent`**. Never `innerHTML` or the other forbidden constructs in §7.2.1.
+- `updateEmptyState()`: `empty.hidden = list.children.length > 0`. The `<ul>` itself is never hidden (an empty `<ul>` has no height).
+- `renderHistory(items)`: if `items` is not an array, treat it as `[]`. Remove all children (`while (list.firstChild) list.removeChild(list.firstChild)`), build the valid entries from `items.slice(0, HISTORY_LIMIT)` in a `DocumentFragment` **in the order received** (the server is already newest first, so do not re-sort), append the fragment, then call `updateEmptyState()`.
+- `prependHistory(item)`: skip it if `!isEntry(item)`. Otherwise `list.insertBefore(createItem(item), list.firstChild)`, then remove `list.lastChild` while `list.children.length > HISTORY_LIMIT`, `version += 1`, and `updateEmptyState()`.
+
+**Load on page start.** The script is loaded with `defer`, so the DOM is parsed when it runs. Call `loadHistory()` directly (this is equivalent to `DOMContentLoaded`).
+```text
+loadHistory():
+  if (loading) { reloadWanted = true; return; }
+  loading = true; const startVersion = version;
+  fetch('/api/history', {headers: {'Accept': 'application/json'}})
+    .then(res => res.ok ? res.json() : null)            // non-2xx: keep what is shown
+    .then(data => {
+        loading = false;
+        if (version !== startVersion || reloadWanted) {   // list changed while the GET ran
+            reloadWanted = false; loadHistory(); return;  // the server is authoritative: fetch again
+        }
+        if (data !== null) renderHistory(data);
+    })
+    .catch(() => { loading = false; });                   // network/JSON error: keep empty state, no throw
+```
+The re-fetch handles a calculation (or a Clear) that finishes before the first GET returns. Without it, the GET response could wipe the new row or bring back cleared rows. On a failed load the panel keeps its current state. Do not log with `console.error`, because the layout tests fail on any console error, and every promise chain must end with a `.catch`.
+
+**Live updates.** `document.addEventListener('calculator:calculated', e => prependHistory(e.detail))`. The event is only dispatched after a 200 from `/api/calculate`, so errors (`8÷0`, `5+`, network errors) never add an item. Stale responses still add their item, because the row was saved on the server (§7.2.1).
+
+**Clear History.**
+```text
+clearButton click (event):
+  if (event.detail > 0) clearButton.blur();   // pointer click: a later Enter must reach "=" and not re-clear
+  if (clearing) return;
+  clearing = true; clearButton.disabled = true;
+  fetch('/api/history', {method: 'DELETE', headers: {'Accept': 'application/json'}})
+    .then(res => { if (res.ok) { version += 1; renderHistory([]); } })   // empties the list and shows "No calculations yet"
+    .catch(() => {})                                                     // failure: list unchanged
+    .then(() => { clearing = false; clearButton.disabled = false; });
+```
+- No `confirm()` dialog. The PRD does not ask for one, and Playwright auto-dismisses dialogs, which would make `confirm()` return false.
+- The `blur()` after a pointer click matters. The calculator's keydown handler deliberately ignores Enter while a button outside `.keypad` has focus (§7.2.1). Without the blur, "click Clear History, type `2+3`, press Enter" would clear the history again instead of calculating. Keyboard activation (Tab to the button, then Enter or Space) keeps the focus and clears the history through the browser's native click.
+- On a failed DELETE (non-2xx or network error), the list stays as it is and the button is enabled again. There is no error UI in the panel (out of scope).
+- Known limitation, accepted: if a calculation was saved *before* the DELETE but its response arrives *after* the DELETE response, its item is prepended even though the row has been deleted. A reload shows the true state.
+
+**Out of scope for #44.** Clicking a history item to load its result into the display (PRD FR5, optional). Leave `cursor: pointer` in the CSS as it is. A later task may add this through a second event, for example `history:select`, that the calculator IIFE listens for.
+
+**Test impact.** Tests written before #44 that assume an empty panel must be made deterministic by stubbing `GET /api/history` with `page.route(...)` to return `[]`: `tests/test_e2e_layout_extra.py::test_history_hidden_attribute_hides_empty_state` and `tests/acceptance/test_task_42_layout.py::test_browser_19_buttons_visible`. `tests/test_e2e_calculator_extra.py::test_history_panel_untouched_by_calculation` contradicts REQ-005, so replace it with a test that checks the item is prepended.
+
 ### 7.3 `static/style.css`
 _Original sketch. §7.1.2 (task #42) takes precedence where they differ. For example, the desktop history track is `minmax(0, 1fr)`, not `minmax(280px, 1fr)`._
 - Use CSS custom properties for the palette: neutral number keys, an accent colour for operators, a warm colour for AC/DEL, and a strong colour for `=`. Use rounded cards (`border-radius: 16–20px`), soft shadows, and a system font stack.

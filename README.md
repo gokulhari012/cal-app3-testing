@@ -1,8 +1,8 @@
 # Student Calculator
 
-Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and a persistent history is planned. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
+Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and each successful result is kept in a persistent history. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
 
-> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator page works with the mouse, touch and keyboard: digits, `.`, operators, `AC`, `DEL` and `=` (which posts to `/api/calculate` and shows the result or the error). The history panel does not show live entries yet.
+> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator page works with the mouse, touch and keyboard: digits, `.`, operators, `AC`, `DEL` and `=` (which posts to `/api/calculate` and shows the result or the error). The history panel loads the saved calculations, adds each new result to the top straight away, and has a working Clear History button.
 
 ### Using the calculator
 
@@ -11,6 +11,14 @@ Student Calculator is a small calculator web app for students. It is built with 
 - Errors such as "Cannot divide by zero" or "Invalid expression" appear in red on the result line, and the expression is kept so you can fix it. If the server cannot be reached, you see "Network error".
 - An expression can be at most 100 characters long. Extra keys are ignored.
 - Keys pressed together with Ctrl, Alt or Cmd are left to the browser.
+
+### Using the history panel
+
+- When the page opens, it loads the saved calculations from `/api/history` and shows them newest first, as `expression = result`. At most 50 are shown.
+- Each successful `=` adds its entry to the top of the list straight away, without a reload. Errors are not added.
+- "No calculations yet" is shown while the list is empty.
+- Clear History deletes every saved entry on the server (`DELETE /api/history`) and empties the list. There is no confirmation. If the request fails, the list stays as it was.
+- If the history cannot be loaded, the panel keeps its current state and the calculator still works.
 
 ## Requirements
 
@@ -123,8 +131,8 @@ database.py           # SQLite helpers and versioned schema migrations
 calculator.py         # safe expression evaluator (tokenizer + recursive-descent parser)
 templates/index.html  # single page: calculator (display + 19-key keypad) and history panel
 static/style.css      # responsive styles (side by side at 768px+, stacked below)
-static/script.js      # client script: keypad, keyboard input, = request to /api/calculate
-tests/                # pytest suite (config, database, app, UI markup, browser layout)
+static/script.js      # client script: keypad, keyboard input, = request, history panel
+tests/                # pytest suite (config, database, app, UI markup, browser layout and history)
 requirements.txt      # Flask, pytest
 pytest.ini            # testpaths = tests
 .env.example          # documents the environment variables
@@ -155,7 +163,7 @@ Open the page and use your browser's dev tools (responsive / device mode) to che
 - [ ] At 360px wide, the history is below the calculator, all 19 keys are visible, and the page does not scroll sideways.
 - [ ] The keys are colour-coded: plain number keys, indigo operators (`÷ × - + %`), orange `AC`/`DEL` and a solid indigo `=`. `0` is twice as wide.
 - [ ] Pressing `Tab` moves through the keys and the Clear History button, and each one shows a clear focus outline.
-- [ ] The history panel shows "No calculations yet".
+- [ ] With an empty history, the history panel shows "No calculations yet".
 
 Then check the buttons and the keyboard:
 
@@ -168,4 +176,10 @@ Then check the buttons and the keyboard:
 - [ ] With the Clear History button focused (via `Tab`), `Enter` activates that button instead of calculating.
 - [ ] The browser console shows no errors while you use the keypad normally.
 
-_Live history entries come in a later task, and checks for them will be added here then._
+Then check the history panel:
+
+- [ ] `6×7=` adds `6×7 = 42` to the top of the history at once, and "No calculations yet" disappears.
+- [ ] `1+1=` then puts `1+1 = 2` above `6×7 = 42`. `8÷0=` adds nothing.
+- [ ] After a page reload, the entries are still there, newest first.
+- [ ] Clear History empties the list and shows "No calculations yet" again. After a reload, the list is still empty.
+- [ ] At 360px and 1280px, long entries wrap inside the panel, the page does not scroll sideways, and a long list scrolls inside the panel.

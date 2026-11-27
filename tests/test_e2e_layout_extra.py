@@ -104,6 +104,11 @@ def test_zero_key_spans_two_columns_and_colours_differ(page):
 
 def test_history_hidden_attribute_hides_empty_state(page):
     sync_api = pytest.importorskip("playwright.sync_api")
+    # Stub an empty history so the panel starts in its empty state.
+    page.route(
+        "**/api/history",
+        lambda route: route.fulfill(status=200, content_type="application/json", body="[]"),
+    )
     page.goto("/")
     empty = page.locator("#history-empty")
     sync_api.expect(empty).to_be_visible()

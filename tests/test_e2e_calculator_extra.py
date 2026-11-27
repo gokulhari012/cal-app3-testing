@@ -215,12 +215,19 @@ def test_length_limit_via_keypad_clicks(page):
     expect(page.locator("#expression")).to_have_text("9" * 99 + "+")
 
 
-def test_history_panel_untouched_by_calculation(page):
+def test_history_panel_prepends_calculation(page):
+    # REQ-005: a successful = adds the entry to the top of the history panel.
+    page.route(
+        "**/api/history",
+        lambda route: route.fulfill(status=200, content_type="application/json", body="[]")
+        if route.request.method == "GET" else route.continue_(),
+    )
     _open(page)
+    expect(page.get_by_text("No calculations yet")).to_be_visible()
     _press(page, "6", "×", "7", "=")
     expect(page.locator("#result")).to_have_text("42")
-    expect(page.get_by_text("No calculations yet")).to_be_visible()
-    assert page.locator("#history-list li").count() == 0
+    expect(page.locator("#history-list li").first).to_have_text("6×7 = 42")
+    expect(page.get_by_text("No calculations yet")).to_be_hidden()
 
 
 def test_reload_resets_display(page):

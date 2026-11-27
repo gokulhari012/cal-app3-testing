@@ -234,3 +234,168 @@
     }
   });
 })();
+
+// History panel: loads GET /api/history, prepends new results, Clear History.
+(function () {
+  var list = document.getElementById('history-list');
+  var empty = document.getElementById('history-empty');
+  var clearButton = document.getElementById('clear-history');
+  if (!list || !empty) {
+    return;
+  }
+
+  var HISTORY_LIMIT = 50;
+  var version = 0;          // bumped on every prepend and every clear
+  var loading = false;      // a GET /api/history is running
+  var reloadWanted = false; // the list changed while the GET was running
+  var clearing = false;     // a DELETE /api/history is running
+
+  function isEntry(item) {
+    return !!item && typeof item === 'object'
+      && typeof item.expression === 'string' && typeof item.result === 'string';
+  }
+
+  function createItem(item) {
+    var li = document.createElement('li');
+    li.className = 'history-item';
+    li.textContent = item.expression + ' = ' + item.result;
+    return li;
+  }
+
+  function updateEmptyState() {
+    empty.hidden = list.children.length > 0;
+  }
+
+  function removeAll() {
+    while (list.firstChild) {
+      list.removeChild(list.firstChild);
+    }
+  }
+
+  function trim() {
+    while (list.children.length > HISTORY_LIMIT) {
+      list.removeChild(list.lastElementChild);
+    }
+  }
+
+  function renderHistory(items) {
+    var entries = Array.isArray(items) ? items : [];
+    var fragment = document.createDocumentFragment();
+    var count = 0;
+    for (var i = 0; i < entries.length && count < HISTORY_LIMIT; i += 1) {
+      if (isEntry(entries[i])) {
+        fragment.appendChild(createItem(entries[i]));
+        count += 1;
+      }
+    }
+    removeAll();
+    list.appendChild(fragment);
+    updateEmptyState();
+  }
+
+  function prependHistory(item) {
+    if (!isEntry(item)) {
+      return;
+    }
+    list.insertBefore(createItem(item), list.firstChild);
+    trim();
+    version += 1;
+    if (loading) {
+      reloadWanted = true;
+    }
+    updateEmptyState();
+  }
+
+  function loadHistory() {
+    if (loading) {
+      reloadWanted = true;
+      return;
+    }
+    loading = true;
+    reloadWanted = false;
+    var startVersion = version;
+
+    function done() {
+      loading = false;
+      if (reloadWanted || version !== startVersion) {
+        reloadWanted = false;
+        loadHistory();
+        return true;
+      }
+      return false;
+    }
+
+    fetch('/api/history', {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    }).then(function (response) {
+      if (!response.ok) {
+        // Keep whatever is shown now.
+        loading = false;
+        return;
+      }
+      return response.json().then(function (data) {
+        if (done()) {
+          return;
+        }
+        if (Array.isArray(data)) {
+          renderHistory(data);
+        }
+      }, function () {
+        loading = false;
+      });
+    }).catch(function () {
+      loading = false;
+    });
+  }
+
+  function clearHistory() {
+    if (clearing) {
+      return;
+    }
+    clearing = true;
+    if (clearButton) {
+      clearButton.disabled = true;
+    }
+
+    function finish() {
+      clearing = false;
+      if (clearButton) {
+        clearButton.disabled = false;
+      }
+    }
+
+    fetch('/api/history', {
+      method: 'DELETE',
+      headers: { 'Accept': 'application/json' }
+    }).then(function (response) {
+      if (response.ok) {
+        version += 1;
+        if (loading) {
+          reloadWanted = true;
+        }
+        renderHistory([]);
+      }
+      finish();
+    }).catch(function () {
+      finish();
+    });
+  }
+
+  document.addEventListener('calculator:calculated', function (event) {
+    prependHistory(event && event.detail);
+  });
+
+  if (clearButton) {
+    clearButton.addEventListener('click', function (event) {
+      // Drop focus after a real pointer click so Enter goes to "=" afterwards.
+      if (event.detail > 0 && typeof clearButton.blur === 'function') {
+        clearButton.blur();
+      }
+      clearHistory();
+    });
+  }
+
+  updateEmptyState();
+  loadHistory();
+})();

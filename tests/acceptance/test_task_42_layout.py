@@ -23,6 +23,11 @@ def _open(page, width, height=800):
 
 
 def test_browser_19_buttons_visible(page):
+    # Stub an empty history so the empty-state message is shown deterministically.
+    page.route(
+        "**/api/history",
+        lambda route: route.fulfill(status=200, content_type="application/json", body="[]"),
+    )
     _open(page, 1280)
     keys = page.locator(".keypad button")
     assert keys.count() == 19
