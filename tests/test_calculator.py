@@ -33,6 +33,16 @@ def test_operators(expression, expected):
     assert evaluate(expression) == expected
 
 
+@_ok([
+    ("6×2*3÷4/1", "9"),
+    ("2*3×4", "24"),
+    ("8÷2/2", "2"),
+    ("1+2-3×4÷2", "-3"),
+])
+def test_mixed_ascii_and_ui_operator_symbols(expression, expected):
+    assert evaluate(expression) == expected
+
+
 # --- precedence and associativity ----------------------------------------
 
 @_ok([
@@ -117,6 +127,31 @@ def test_format_result(value, expected):
     assert format_result(value) == expected
 
 
+@_ok([
+    ("2.5*2", "5"),
+    ("0.5+0.5", "1"),
+    ("1/8", "0.125"),
+    ("0.1*0.1", "0.01"),
+    ("0.001*0.001", "0.000001"),
+    ("7.10+0", "7.1"),
+])
+def test_result_formatting_strips_trailing_zeros_without_exponent(expression, expected):
+    result = evaluate(expression)
+    assert result == expected
+    assert "e" not in result.lower()
+
+
+@pytest.mark.parametrize("expression", [
+    "1/3", "2/3", "1/7", "10/3", "-1/3", "22÷7", "0.12345678912345", "1/8",
+])
+def test_results_have_at_most_ten_decimal_places(expression):
+    result = evaluate(expression)
+    assert "e" not in result.lower()
+    if "." in result:
+        assert len(result.split(".", 1)[1]) <= 10
+        assert not result.endswith("0")
+
+
 def test_format_result_large_number_has_no_exponent():
     result = format_result(Decimal("1E+40"))
     assert result == "1" + "0" * 40
@@ -135,6 +170,22 @@ def test_format_result_rejects_non_finite_or_non_decimal(value):
 def test_division_by_zero(expression):
     with pytest.raises(CalculationError, match="^Cannot divide by zero$"):
         evaluate(expression)
+
+
+@pytest.mark.parametrize("expression", ["2+3×4÷0", "2+3*4/0", "1+2÷0", "5×0÷0", "6÷2÷0"])
+def test_division_by_zero_inside_precedence_chain(expression):
+    with pytest.raises(CalculationError, match="^Cannot divide by zero$"):
+        evaluate(expression)
+
+
+@_ok([
+    ("0÷5", "0"),
+    ("0/5", "0"),
+    ("-0÷5", "0"),
+    ("0÷0.5", "0"),
+])
+def test_zero_divided_by_non_zero_is_zero(expression, expected):
+    assert evaluate(expression) == expected
 
 
 # --- invalid input -------------------------------------------------------
@@ -163,6 +214,14 @@ def test_division_by_zero(expression):
     "5-",
     "-",
     "1" * (MAX_LENGTH + 1),
+    "5×÷2",
+    "5÷×2",
+    "5++2",
+    "5×%",
+    "5-*2",
+    "5÷",
+    "×5",
+    "5%2",
 ])
 def test_invalid_expressions(expression):
     with pytest.raises(CalculationError, match="^Invalid expression$"):
@@ -185,6 +244,20 @@ def test_expression_of_exactly_max_length_is_accepted():
 
 def test_expression_one_over_max_length_is_rejected():
     expression = "1+" * 49 + "001"
+    assert len(expression) == MAX_LENGTH + 1
+    with pytest.raises(CalculationError, match="^Invalid expression$"):
+        evaluate(expression)
+
+
+def test_length_limit_counts_characters_not_bytes():
+    expression = "1" + "×1" * 49 + "1"
+    assert len(expression) == MAX_LENGTH
+    assert len(expression.encode("utf-8")) > MAX_LENGTH
+    assert evaluate(expression) == "11"
+
+
+def test_multibyte_expression_one_over_max_length_is_rejected():
+    expression = "1" + "×1" * 49 + "11"
     assert len(expression) == MAX_LENGTH + 1
     with pytest.raises(CalculationError, match="^Invalid expression$"):
         evaluate(expression)

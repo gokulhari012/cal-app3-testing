@@ -530,6 +530,19 @@ None. The app makes no external calls and loads no CDN assets, so it works offli
   - INVALID for `5/(0)` (brackets are not supported), `""`, `"   "`, `5+`, `5*/2`, `*5`, `1.2.3`, `.`, `abc`, `2^3`, `1e3`, `5%%`, `+5`, a 101-character expression, and a non-string input (`None`, `5`).
 - Static check: read `calculator.py` and `app.py` as text and assert that `eval(` and `exec(` do not appear.
 
+#### 11.1 Task #45 decisions (calculator engine unit tests, REQ-007)
+
+`tests/test_calculator.py` already exists (written with task #39) and already covers every FR1 bullet listed above. Task #45 does **not** rewrite it. It adds a few gap tests to the same file and keeps the existing tests and helpers (`_ok`, the section comments) unchanged. `calculator.py` is not changed. If a new test fails, report it as a defect. Do not change the engine or loosen the test.
+
+Tests to add (append each to the matching section of the file):
+- **Mixed symbols:** ASCII and UI symbols in one expression, for example `6×2*3÷4/1`→`9` and `2*3×4`→`24`.
+- **Doubled operators with the UI symbols:** `5×÷2`, `5÷×2`, `5++2`, `5×%`, `5-*2` → INVALID (the PRD rule "doubled operators" also applies to `×`/`÷`).
+- **Formatting:** decimal results that come out whole drop the `.0` (`2.5*2`→`5`, `0.5+0.5`→`1`), short decimals stay exact (`1/8`→`0.125`), and the output never uses exponent notation (`0.1*0.1`→`0.01`). No result has more than 10 digits after the `.`.
+- **Length limit counts characters, not bytes:** `"1" + "×1" * 49 + "1"` is 100 characters long (but more than 100 bytes in UTF-8, because `×` is multi-byte) and is accepted with the result `11`. Adding one more character gives INVALID. The limit is checked on the raw string before tokenising, so leading and trailing spaces count (the API trims them first).
+- **Division by zero inside a longer expression with precedence:** `2+3×4÷0`→DIV_ZERO and `0÷5`→`0` (zero as a dividend is fine).
+
+All tests are pure unit tests. They do not need a database or the Flask app, so they do not use the `app`/`client` fixtures.
+
 `tests/test_app.py` (Flask test client, fixture `app = create_app({"TESTING": True, "DATABASE": str(tmp_path / "test.db")})`):
 - `GET /` returns 200 and the HTML contains the `history-list` and `clear-history` ids and all 19 button labels.
 - `POST /api/calculate {"expression": "2+3"}` returns 200 with `{"expression": "2+3", "result": "5"}`. Also test `{"expression":"12×3+4"}`→`"40"`.
