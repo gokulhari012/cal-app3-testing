@@ -185,7 +185,7 @@ def clear_history(db_path: str) -> None
 ### 5.3 `app.py`
 
 ```python
-def create_app(test_config: dict | None = None) -> Flask:
+def create_app(config: dict | None = None) -> Flask:   # renamed from test_config in task #41 (see 5.4)
     app = Flask(__name__)
     app.config.from_mapping(DATABASE=DEFAULT_DB_PATH, MAX_CONTENT_LENGTH=16 * 1024, JSON_AS_ASCII=False)
     if test_config: app.config.update(test_config)
@@ -200,6 +200,51 @@ if __name__ == "__main__":
 Notes:
 - Use `from __future__ import annotations` or `Optional[dict]` so the code still runs on Python 3.9.
 - `JSON_AS_ASCII` is ignored by Flask 3. If you want `×` and `÷` to appear unescaped, set `app.json.ensure_ascii = False`. This is cosmetic only, because both forms decode the same way.
+
+### 5.4 API endpoints in `app.py` (task #41)
+
+Task #41 builds on the existing factory from task #38: config loading, logging, `/health` and the JSON error handlers. It does not rewrite them.
+
+**Factory signature.** REQ-003 asks for `create_app(config=None)`. A parameter named `config` would shadow the `config` module inside the function, so change the import to `import config as app_config`. Update its four uses: the `configure_logging` default, `create_app`, and the `load_config` and `ConfigError` calls in `main()`. Then rename the parameter `test_config` to `config`. Existing callers pass the dict positionally, so they keep working, and `create_app(config={...})` also works now. Precedence stays the same (defaults < env < `config`), and `load_config()` still runs first, so invalid env still fails fast. Always call the helpers through the module (`database.init_db`, `database.add_entry`, ...), because tests monkeypatch these module attributes.
+
+**Imports.** Add `import calculator`. `app.py` is still the only module that imports Flask.
+
+**Routes.** Register them inside `create_app` with `@app.route`, the same way `index` and `health` are registered:
+
+```python
+@app.route("/api/calculate", methods=["POST"])
+def calculate():
+    data = request.get_json(silent=True)        # None for non-JSON / bad JSON / wrong content type
+    expression = data.get("expression") if isinstance(data, dict) else None
+    if not isinstance(expression, str):         # missing key, null, number, bool, list, ...
+        return jsonify(error=calculator.INVALID), 400
+    expression = expression.strip()
+    try:
+        result = calculator.evaluate(expression)
+    except calculator.CalculationError as exc:  # message is always INVALID or DIV_ZERO
+        app.logger.debug("Rejected calculation: %s", exc)
+        return jsonify(error=str(exc)), 400     # nothing is saved
+    entry = database.add_entry(app.config["DATABASE"], expression, result)
+    return jsonify(expression=entry["expression"], result=entry["result"])  # 200
+
+@app.route("/api/history", methods=["GET"])
+def list_history():
+    return jsonify(database.get_history(app.config["DATABASE"]))  # top-level list, newest first, max 50
+
+@app.route("/api/history", methods=["DELETE"])
+def delete_history():
+    database.clear_history(app.config["DATABASE"])
+    return jsonify(success=True)
+```
+
+Rules:
+- The success status is **200** (PRD FR3), not 201. The success body has exactly the keys `expression` and `result`. The stored and returned expression is the trimmed input, with `×`/`÷` kept as sent.
+- Validation errors return **400** `{"error": "<msg>"}`, where `<msg>` is exactly `"Invalid expression"` or `"Cannot divide by zero"`. `database.add_entry` is only reached after `evaluate` succeeds, so a failed request never writes a row.
+- Leave the 404/405/413/500 behaviour to the existing handlers. `POST /api/history` and `GET /api/calculate` return JSON 405. A body over 16 KB returns JSON 413: `get_json(silent=True)` only swallows `ValueError`, so `RequestEntityTooLarge` still reaches the handler. A `sqlite3.Error` while saving, listing or clearing becomes the generic JSON 500 `{"error": "Internal server error"}`, and the traceback is logged on the server only.
+- Do not add query parameters such as a custom limit, or new endpoints. The brief says "no APIs beyond what is necessary".
+- Do not log expressions at INFO or higher. DEBUG is enough.
+
+**Runner.** `main()` already runs `app.run(host=HOST, port=PORT, debug=False)`, with defaults of `127.0.0.1` and `5000`, and is called under `if __name__ == "__main__":`. That meets REQ-003, so leave it unchanged.
 
 ## 6. API contracts
 

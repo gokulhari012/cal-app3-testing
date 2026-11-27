@@ -2,7 +2,7 @@
 
 Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and a persistent history is planned. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
 
-> Status: this is the project skeleton. You can run the app and check its health, but the calculator UI and the `/api/*` endpoints come in later tasks.
+> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator UI comes in a later task.
 
 ## Requirements
 
@@ -71,6 +71,24 @@ curl http://127.0.0.1:5000/health
 ```
 
 When everything works, you get `200 {"status": "ok", "database": "ok"}`. If the database cannot be reached, you get `503 {"status": "error", "database": "unavailable"}`. In PowerShell you can use `Invoke-RestMethod http://127.0.0.1:5000/health` instead.
+
+## API
+
+All endpoints take and return JSON.
+
+| Method | Path | Request body | Success response | Errors |
+|---|---|---|---|---|
+| `POST` | `/api/calculate` | `{"expression": "12×3+4"}` | `200 {"expression": "12×3+4", "result": "40"}`. The entry is saved to the history. | `400 {"error": "Invalid expression"}` or `400 {"error": "Cannot divide by zero"}`. Nothing is saved. |
+| `GET` | `/api/history` | none | `200 [{"id": 1, "expression": "...", "result": "...", "created_at": "..."}, ...]`, newest first, at most 50 items | none |
+| `DELETE` | `/api/history` | none | `200 {"success": true}`. All entries are deleted. | none |
+
+The expression is trimmed before it is evaluated and saved. A body that is not a JSON object, or that has a missing or non-string `expression`, returns `400 {"error": "Invalid expression"}`.
+
+```bash
+curl -X POST -H "Content-Type: application/json" -d '{"expression": "2+3"}' http://127.0.0.1:5000/api/calculate
+curl http://127.0.0.1:5000/api/history
+curl -X DELETE http://127.0.0.1:5000/api/history
+```
 
 ## Running tests
 
