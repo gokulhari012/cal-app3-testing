@@ -2,7 +2,17 @@
 
 Student Calculator is a small calculator web app for students. It is built with Flask and SQLite, and the frontend uses plain HTML, CSS and JavaScript. Calculations run on the server, and each successful result is kept in a persistent history. See `docs/PRD.md` for the requirements and `docs/architecture.md` for the design.
 
-> Status: the JSON API (`/api/calculate`, `/api/history`) works. The calculator page works with the mouse, touch and keyboard: digits, `.`, operators, `AC`, `DEL` and `=` (which posts to `/api/calculate` and shows the result or the error). The history panel loads the saved calculations, adds each new result to the top straight away, and has a working Clear History button.
+## Features
+
+- Basic operations: `+`, `-`, `×`, `÷`, `%` and decimal numbers, with normal precedence (`×` and `÷` before `+` and `-`).
+- A 19-key keypad: digits `0`–`9`, `.`, `÷ × - + %`, `AC`, `DEL` and `=`. It also works from the keyboard.
+- The display shows the expression and its result.
+- Calculations are safe and run on the server. There is no Python `eval`: a whitelist tokenizer feeds a recursive-descent parser.
+- Clear error messages: "Cannot divide by zero" and "Invalid expression".
+- A persistent SQLite history, newest first, at most 50 entries. It survives restarts and has a Clear History button.
+- A responsive layout: the history is on the right at 768px and wider, and below the calculator on smaller screens.
+
+## Usage
 
 ### Using the calculator
 
@@ -20,10 +30,21 @@ Student Calculator is a small calculator web app for students. It is built with 
 - Clear History deletes every saved entry on the server (`DELETE /api/history`) and empties the list. There is no confirmation. If the request fails, the list stays as it was.
 - If the history cannot be loaded, the panel keeps its current state and the calculator still works.
 
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+Then open http://127.0.0.1:5000/ in your browser. See [Setup](#setup) for how to use a virtual environment.
+
 ## Requirements
 
 - Python 3.9 or newer
 - pip
+
+Flask is the only runtime dependency, and pytest is only needed to run the tests. Both are installed from `requirements.txt`.
 
 ## Setup
 
@@ -140,6 +161,16 @@ docs/                 # PRD and architecture
 ```
 
 ## Database
+
+### Where the database is stored
+
+- By default, the history is stored in the file `calculator.db` in the project folder (next to `app.py`). It is created on first start.
+- Set `CALCULATOR_DB_PATH` to use another file. Missing parent folders are created.
+- The file is ignored by git.
+- To reset the history, use Clear History, or stop the app and delete the file.
+- The tests use temporary databases and never touch this file.
+
+### Schema and migrations
 
 The data lives in a single SQLite table, `history`. The schema version is stored in `PRAGMA user_version`. Each time the app starts, it applies any pending migrations from `database.MIGRATIONS`. Migrations only add to the schema and never drop or rewrite data. A `calculator.db` created before versioning was added is upgraded in place.
 
